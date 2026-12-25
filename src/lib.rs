@@ -5,12 +5,17 @@
 //!   middle → k0 ≤ keys < k1
 //!   right  → keys ≥ k1
 //!
-//! Pre-emptive top-down splitting keeps insertion O(log n) with no second pass.
+//! Entries live in the leaves (B+ style), so this is a 2-3 tree: every node
+//! but an empty root holds one or two keys, and all leaves are at one depth.
+//! A node that overflows splits on the way back up.
 
 use std::fmt::Debug;
 
 const MAX_KEYS: usize = 2;
 const MIN_KEYS: usize = 1;
+
+/// The separator and new right sibling handed up when a node splits.
+type Split<K, V> = Option<(K, Node<K, V>)>;
 
 #[derive(Debug, Clone)]
 enum Node<K: Ord + Clone + Debug, V: Clone + Debug> {
@@ -19,7 +24,7 @@ enum Node<K: Ord + Clone + Debug, V: Clone + Debug> {
     },
     Internal {
         keys: Vec<K>,
-        children: Vec<Box<Node<K, V>>>,
+        children: Vec<Node<K, V>>,
     },
 }
 
@@ -27,13 +32,6 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
     fn new_leaf() -> Self {
         Node::Leaf {
             entries: Vec::new(),
-        }
-    }
-
-    fn is_full(&self) -> bool {
-        match self {
-            Node::Leaf { entries } => entries.len() >= MAX_KEYS,
-            Node::Internal { keys, .. } => keys.len() >= MAX_KEYS,
         }
     }
 
@@ -59,38 +57,40 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
         }
     }
 
-    fn split(&mut self) -> (K, Box<Node<K, V>>) {
+    /// Split a node holding three keys into two holding one or two. Returns
+    /// the separator and the new right sibling.
+    fn split(&mut self) -> (K, Node<K, V>) {
         match self {
             Node::Leaf { entries } => {
-                let mid = entries.len() / 2;
-                let right_entries = entries.split_off(mid);
+                let right_entries = entries.split_off(entries.len() / 2);
                 let median = right_entries[0].0.clone();
                 (
                     median,
-                    Box::new(Node::Leaf {
+                    Node::Leaf {
                         entries: right_entries,
-                    }),
+                    },
                 )
             }
             Node::Internal { keys, children } => {
                 let mid = keys.len() / 2;
-                let median = keys[mid].clone();
                 let right_keys = keys.split_off(mid + 1);
-                keys.pop();
+                let median = keys.remove(mid);
                 let right_children = children.split_off(mid + 1);
                 (
                     median,
-                    Box::new(Node::Internal {
+                    Node::Internal {
                         keys: right_keys,
                         children: right_children,
-                    }),
+                    },
                 )
             }
         }
     }
 
-    fn insert_non_full(&mut self, key: K, value: V) -> bool {
-        match self {
+    /// Insert below this node. The flag is true for a new key; the split is
+    /// set when this node overflowed and its parent must take a new child.
+    fn insert(&mut self, key: K, value: V) -> (bool, Split<K, V>) {
+        let is_new = match self {
             Node::Leaf { entries } => {
                 let pos = entries.partition_point(|(k, _)| k < &key);
                 if pos < entries.len() && entries[pos].0 == key {
@@ -103,24 +103,16 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
             }
             Node::Internal { keys, children } => {
                 let ci = Self::child_index(keys, &key);
-                if children[ci].is_full() {
-                    let (median, right) = children[ci].split();
+                let (is_new, split) = children[ci].insert(key, value);
+                if let Some((median, right)) = split {
                     keys.insert(ci, median);
                     children.insert(ci + 1, right);
-                    let ci = Self::child_index(keys, &key);
-                    children[ci].insert_non_full(key, value)
-                } else {
-                    children[ci].insert_non_full(key, value)
                 }
+                is_new
             }
-        }
-    }
-
-    fn leftmost_key(&self) -> K {
-        match self {
-            Node::Leaf { entries } => entries[0].0.clone(),
-            Node::Internal { children, .. } => children[0].leftmost_key(),
-        }
+        };
+        let split = (self.key_count() > MAX_KEYS).then(|| self.split());
+        (is_new, split)
     }
 
     fn delete(&mut self, key: &K) -> bool {
@@ -133,20 +125,15 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
                     false
                 }
             }
+            // A separator equal to the deleted key may stay: it still divides
+            // the keys on its left from those on its right.
             Node::Internal { keys, children } => {
-                if let Some(sep_pos) = keys.iter().position(|k| k == key) {
-                    let successor = children[sep_pos + 1].leftmost_key();
-                    children[sep_pos + 1].delete(&successor.clone());
-                    keys[sep_pos] = successor;
-                    true
-                } else {
-                    let ci = Self::child_index(keys, key);
-                    let removed = children[ci].delete(key);
-                    if removed {
-                        self.rebalance(ci);
-                    }
-                    removed
+                let ci = Self::child_index(keys, key);
+                let removed = children[ci].delete(key);
+                if removed {
+                    self.rebalance(ci);
                 }
+                removed
             }
         }
     }
@@ -172,10 +159,10 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
         }
     }
 
-    fn rotate_right(keys: &mut Vec<K>, children: &mut Vec<Box<Node<K, V>>>, ci: usize) {
+    fn rotate_right(keys: &mut [K], children: &mut [Node<K, V>], ci: usize) {
         let (left_slice, right_slice) = children.split_at_mut(ci);
-        let left = &mut *left_slice[ci - 1];
-        let right = &mut *right_slice[0];
+        let left = &mut left_slice[ci - 1];
+        let right = &mut right_slice[0];
         match (left, right) {
             (Node::Leaf { entries: le }, Node::Leaf { entries: re }) => {
                 let last = le.pop().unwrap();
@@ -203,10 +190,10 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
         }
     }
 
-    fn rotate_left(keys: &mut Vec<K>, children: &mut Vec<Box<Node<K, V>>>, ci: usize) {
+    fn rotate_left(keys: &mut [K], children: &mut [Node<K, V>], ci: usize) {
         let (left_slice, right_slice) = children.split_at_mut(ci + 1);
-        let left = &mut *left_slice[ci];
-        let right = &mut *right_slice[0];
+        let left = &mut left_slice[ci];
+        let right = &mut right_slice[0];
         match (left, right) {
             (Node::Leaf { entries: le }, Node::Leaf { entries: re }) => {
                 let first = re.remove(0);
@@ -237,10 +224,10 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
         }
     }
 
-    fn merge(keys: &mut Vec<K>, children: &mut Vec<Box<Node<K, V>>>, left_ci: usize) {
+    fn merge(keys: &mut Vec<K>, children: &mut Vec<Node<K, V>>, left_ci: usize) {
         let sep = keys.remove(left_ci);
-        let right = *children.remove(left_ci + 1);
-        match (&mut *children[left_ci], right) {
+        let right = children.remove(left_ci + 1);
+        match (&mut children[left_ci], right) {
             (Node::Leaf { entries: le }, Node::Leaf { entries: re }) => le.extend(re),
             (
                 Node::Internal {
@@ -328,37 +315,18 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> TernaryBTree<K, V> {
     }
 
     pub fn insert(&mut self, key: K, value: V) {
-        match &mut self.root {
-            None => {
-                let mut leaf = Box::new(Node::new_leaf());
-                leaf.insert_non_full(key, value);
-                self.root = Some(leaf);
-                self.len += 1;
+        let root = self.root.get_or_insert_with(|| Box::new(Node::new_leaf()));
+        let (is_new, split) = root.insert(key, value);
+        if let Some((median, right)) = split {
+            if let Some(left) = self.root.take() {
+                self.root = Some(Box::new(Node::Internal {
+                    keys: vec![median],
+                    children: vec![*left, right],
+                }));
             }
-            Some(root) => {
-                if root.is_full() {
-                    let old = self.root.take().unwrap();
-                    let mut new_root = Box::new(Node::Internal {
-                        keys: vec![],
-                        children: vec![old],
-                    });
-                    if let Node::Internal { keys, children } = &mut *new_root {
-                        let (med, right) = children[0].split();
-                        keys.push(med);
-                        children.push(right);
-                    }
-                    let is_new = new_root.insert_non_full(key, value);
-                    self.root = Some(new_root);
-                    if is_new {
-                        self.len += 1;
-                    }
-                } else {
-                    let is_new = root.insert_non_full(key, value);
-                    if is_new {
-                        self.len += 1;
-                    }
-                }
-            }
+        }
+        if is_new {
+            self.len += 1;
         }
     }
 
@@ -376,10 +344,9 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> TernaryBTree<K, V> {
                     } else {
                         unreachable!()
                     };
-                    self.root = Some(child);
+                    self.root = Some(Box::new(child));
                 }
-                if self.root.as_ref().map_or(
-                    false,
+                if self.root.as_ref().is_some_and(
                     |r| matches!(r.as_ref(), Node::Leaf { entries } if entries.is_empty()),
                 ) {
                     self.root = None;
@@ -397,7 +364,6 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> TernaryBTree<K, V> {
         if let Some(root) = &self.root {
             root.range(lo, hi, &mut result);
         }
-        result.sort_by(|(a, _), (b, _)| a.cmp(b));
         result
     }
 
@@ -406,7 +372,6 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> TernaryBTree<K, V> {
         if let Some(root) = &self.root {
             root.collect_all(&mut out);
         }
-        out.sort_by(|(a, _), (b, _)| a.cmp(b));
         out
     }
 }
@@ -568,5 +533,38 @@ mod tests {
         t.insert(2, 99);
         assert_eq!(t.search(&2), Some(&99));
         assert_eq!(t.len(), 5);
+    }
+
+    /// Returns the depth of every leaf below `n`, checking key counts.
+    fn depth(n: &Node<u32, u32>, is_root: bool) -> usize {
+        assert!(n.key_count() <= MAX_KEYS);
+        assert!(is_root || n.key_count() >= MIN_KEYS);
+        match n {
+            Node::Leaf { .. } => 0,
+            Node::Internal { keys, children } => {
+                assert!(n.key_count() >= MIN_KEYS && children.len() == keys.len() + 1);
+                let d: Vec<_> = children.iter().map(|c| depth(c, false)).collect();
+                assert!(d.iter().all(|&x| x == d[0]));
+                d[0] + 1
+            }
+        }
+    }
+
+    #[test]
+    fn test_invariants_and_height_bound() {
+        let mut t = TernaryBTree::new();
+        let mut x = 1u64;
+        for step in 0..20_000u32 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let k = (x >> 33) as u32 % 500;
+            if (x >> 50) % 2 < 1 {
+                t.insert(k, step);
+            } else {
+                t.delete(&k);
+            }
+            if let Some(root) = &t.root {
+                assert!(1usize << depth(root, true) <= t.len());
+            }
+        }
     }
 }

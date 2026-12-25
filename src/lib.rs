@@ -14,13 +14,20 @@ const MIN_KEYS: usize = 1;
 
 #[derive(Debug, Clone)]
 enum Node<K: Ord + Clone + Debug, V: Clone + Debug> {
-    Leaf { entries: Vec<(K, V)> },
-    Internal { keys: Vec<K>, children: Vec<Box<Node<K, V>>> },
+    Leaf {
+        entries: Vec<(K, V)>,
+    },
+    Internal {
+        keys: Vec<K>,
+        children: Vec<Box<Node<K, V>>>,
+    },
 }
 
 impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
     fn new_leaf() -> Self {
-        Node::Leaf { entries: Vec::new() }
+        Node::Leaf {
+            entries: Vec::new(),
+        }
     }
 
     fn is_full(&self) -> bool {
@@ -48,9 +55,7 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
     fn search(&self, key: &K) -> Option<&V> {
         match self {
             Node::Leaf { entries } => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-            Node::Internal { keys, children } => {
-                children[Self::child_index(keys, key)].search(key)
-            }
+            Node::Internal { keys, children } => children[Self::child_index(keys, key)].search(key),
         }
     }
 
@@ -60,7 +65,12 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
                 let mid = entries.len() / 2;
                 let right_entries = entries.split_off(mid);
                 let median = right_entries[0].0.clone();
-                (median, Box::new(Node::Leaf { entries: right_entries }))
+                (
+                    median,
+                    Box::new(Node::Leaf {
+                        entries: right_entries,
+                    }),
+                )
             }
             Node::Internal { keys, children } => {
                 let mid = keys.len() / 2;
@@ -68,7 +78,13 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
                 let right_keys = keys.split_off(mid + 1);
                 keys.pop();
                 let right_children = children.split_off(mid + 1);
-                (median, Box::new(Node::Internal { keys: right_keys, children: right_children }))
+                (
+                    median,
+                    Box::new(Node::Internal {
+                        keys: right_keys,
+                        children: right_children,
+                    }),
+                )
             }
         }
     }
@@ -167,7 +183,16 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
                 re.insert(0, last);
                 keys[ci - 1] = sep;
             }
-            (Node::Internal { keys: lk, children: lc }, Node::Internal { keys: rk, children: rc }) => {
+            (
+                Node::Internal {
+                    keys: lk,
+                    children: lc,
+                },
+                Node::Internal {
+                    keys: rk,
+                    children: rc,
+                },
+            ) => {
                 let bk = lk.pop().unwrap();
                 let bc = lc.pop().unwrap();
                 let sep = std::mem::replace(&mut keys[ci - 1], bk);
@@ -185,11 +210,23 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
         match (left, right) {
             (Node::Leaf { entries: le }, Node::Leaf { entries: re }) => {
                 let first = re.remove(0);
-                let new_sep = re.first().map(|(k, _)| k.clone()).unwrap_or_else(|| first.0.clone());
+                let new_sep = re
+                    .first()
+                    .map(|(k, _)| k.clone())
+                    .unwrap_or_else(|| first.0.clone());
                 le.push(first);
                 keys[ci] = new_sep;
             }
-            (Node::Internal { keys: lk, children: lc }, Node::Internal { keys: rk, children: rc }) => {
+            (
+                Node::Internal {
+                    keys: lk,
+                    children: lc,
+                },
+                Node::Internal {
+                    keys: rk,
+                    children: rc,
+                },
+            ) => {
                 let bk = rk.remove(0);
                 let bc = rc.remove(0);
                 let sep = std::mem::replace(&mut keys[ci], bk);
@@ -205,7 +242,16 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> Node<K, V> {
         let right = *children.remove(left_ci + 1);
         match (&mut *children[left_ci], right) {
             (Node::Leaf { entries: le }, Node::Leaf { entries: re }) => le.extend(re),
-            (Node::Internal { keys: lk, children: lc }, Node::Internal { keys: rk, children: rc }) => {
+            (
+                Node::Internal {
+                    keys: lk,
+                    children: lc,
+                },
+                Node::Internal {
+                    keys: rk,
+                    children: rc,
+                },
+            ) => {
                 lk.push(sep);
                 lk.extend(rk);
                 lc.extend(rc);
@@ -292,7 +338,10 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> TernaryBTree<K, V> {
             Some(root) => {
                 if root.is_full() {
                     let old = self.root.take().unwrap();
-                    let mut new_root = Box::new(Node::Internal { keys: vec![], children: vec![old] });
+                    let mut new_root = Box::new(Node::Internal {
+                        keys: vec![],
+                        children: vec![old],
+                    });
                     if let Node::Internal { keys, children } = &mut *new_root {
                         let (med, right) = children[0].split();
                         keys.push(med);
@@ -329,9 +378,10 @@ impl<K: Ord + Clone + Debug, V: Clone + Debug> TernaryBTree<K, V> {
                     };
                     self.root = Some(child);
                 }
-                if self.root.as_ref().map_or(false, |r| {
-                    matches!(r.as_ref(), Node::Leaf { entries } if entries.is_empty())
-                }) {
+                if self.root.as_ref().map_or(
+                    false,
+                    |r| matches!(r.as_ref(), Node::Leaf { entries } if entries.is_empty()),
+                ) {
                     self.root = None;
                 }
             }

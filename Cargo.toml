@@ -3,7 +3,7 @@ description = "ternary-btree - SuperInstance ecosystem crate"
 repository = "https://github.com/SuperInstance/ternary-btree"
 name = "ternary-btree"
 version = "0.1.1"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 edition = "2021"
 exclude = [".github/"]
 

@@ -1,3 +1,8 @@
+## 0.1.2
+
+- Licence: MIT, everywhere and only MIT.
+- Visitor-facing README: install, latest release, version history.
+
 # Changelog
 
 ## 0.1.1

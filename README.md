@@ -154,3 +154,18 @@ Explore the broader ternary ecosystem on crates.io:
 ## License
 
 MIT
+
+## Install
+
+```bash
+cargo add ternary-btree@0.1.2
+```
+
+**Latest release:** [0.1.2](https://docs.rs/ternary-btree/0.1.2) · [source](https://github.com/SuperInstance/ternary-btree) · [changelog](https://github.com/SuperInstance/ternary-btree/blob/main/CHANGELOG.md)
+
+## Version history
+
+| Version | Released | What changed |
+|---|---|---|
+| 0.1.2 | 2026-12-25 | Licence: MIT, everywhere and only MIT. Visitor-facing README. |
+| 0.1.0 | 2026-06-11 | See the changelog. |

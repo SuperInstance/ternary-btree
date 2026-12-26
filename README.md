@@ -10,53 +10,34 @@ Binary search trees branch twice per node. A ternary B-tree branches **three** t
 
 ### Why Ternary?
 
-In a B-tree of order *m*, each node holds at most *m* − 1 keys and has *m* children. Here *m* = 3, so:
-- **Maximum keys per node:** 2
-- **Maximum children per node:** 3
+Each node holds at most 2 keys and has at most 3 children. Entries are kept in the leaves (B+ style) and internal keys only steer the search. In other words this is a **2-3 tree**. It is for learning, not for speed: use `std::collections::BTreeMap` for real work.
 
-**Height bound:** A ternary B-tree storing *n* keys has height
+### Splitting and Merging
 
-$$h \leq \log_3(n + 1)$$
+An insert goes down to a leaf. A node left with 3 keys splits in two and hands a separator to its parent, all the way to the root if need be.
 
-Compare this to a binary search tree or binary B-tree (2-3 tree) with height
-
-$$h \leq \log_2(n + 1)$$
-
-Because $\log_3 n = \frac{\log_2 n}{\log_2 3} \approx 0.63 \cdot \log_2 n$, the ternary tree is roughly **37 % shorter** in the worst case. Fewer levels means fewer cache misses and fewer pointer traversals during search.
-
-### Pre-emptive Splitting
-
-Insertion uses **top-down pre-emptive splitting**: any full node encountered on the descent is split before recursion continues. This guarantees:
-- **No backtracking** — a single root-to-leaf pass
-- **O(log₃ n)** time per insertion
-- **No recursive rebalancing** on the way back up
-
-Deletion uses **rotation** (borrowing from siblings) or **merging** when a node underflows below the minimum key count (1), keeping the tree balanced.
+A delete removes the entry from its leaf. A node left with no key borrows from a sibling (**rotation**) or joins one (**merging**). An empty root is dropped.
 
 ---
 
 ## Mathematical Complexity Analysis
 
-| Operation | Binary BST (worst) | Binary B-tree (2-3) | **Ternary B-tree** |
-|-----------|-------------------|---------------------|-------------------|
-| Search    | O(n)              | O(log₂ n)           | **O(log₃ n)**     |
-| Insert    | O(n)              | O(log₂ n)           | **O(log₃ n)**     |
-| Delete    | O(n)              | O(log₂ n)           | **O(log₃ n)**     |
-| Range     | O(n)              | O(log₂ n + k)       | **O(log₃ n + k)** |
+| Operation | Plain BST (worst) | This tree |
+|-----------|-------------------|-----------|
+| Search    | O(n)              | O(log n)  |
+| Insert    | O(n)              | O(log n)  |
+| Delete    | O(n)              | O(log n)  |
+| Range     | O(n)              | O(log n + k) |
 
-**Space:** O(n) — each key-value pair is stored exactly once.
+**Space:** O(n). Each entry is stored once; internal nodes hold copies of some keys.
 
-### Proving O(log₃ n)
+### Height
 
-At height *h*, a ternary B-tree with minimum occupancy (every non-root node has at least 1 key, at least 2 children) contains at least:
+Three-way branching is the best case, not a promise. Every internal node has at least 2 children and every leaf at least 1 entry, so the *h* levels below the root satisfy
 
-$$N(h) \geq 1 + 2 + 2 \cdot 3 + 2 \cdot 3^2 + \dots + 2 \cdot 3^{h-1} = 3^h$$
+$$2^h \leq n$$
 
-Taking logarithms:
-
-$$h \leq \log_3 N$$
-
-Each operation walks a single root-to-leaf path, so the running time is bounded by the height: **Θ(log₃ n)**.
+that is, $h \leq \log_2 n$. With every node full it is about $\log_3 n$.
 
 ---
 
@@ -80,17 +61,14 @@ Each operation walks a single root-to-leaf path, so the running time is bounded 
 ### Tree Example
 
 ```text
-                    [50, 80]
-                   /    |    \
-                 /      |      \
-           [20,30]   [60,70]   [90]
-           / | \      / | \     / | \
-         10 25 40   55 65 75  85 95 100
+                      [50 | 80]
+                    /     |     \
+             (10 25)   (50 65)   (80 95)      leaves hold the entries
 ```
 
 ### Invariants
 
-1. Every node has **1 or 2 keys** (root may have 1).
+1. Every node has **1 or 2 keys** (only an empty tree has none).
 2. Every internal node has **exactly `keys.len() + 1` children**.
 3. All keys in a child subtree satisfy the ternary partition relative to the parent keys.
 4. All leaf nodes reside at the **same depth** (perfect balance).
@@ -139,7 +117,7 @@ Run the full suite with:
 cargo test
 ```
 
-There are **15 tests**, each verifying a critical invariant:
+The unit tests each check one thing. `tests/faults.rs` also compares 20,000 random runs of inserts and deletes with `BTreeMap`.
 
 | Test | What It Verifies |
 |------|-----------------|
@@ -154,10 +132,11 @@ There are **15 tests**, each verifying a critical invariant:
 | `test_range_query` | `range(5, 10)` returns exactly the keys 5 through 10 inclusive. |
 | `test_range_empty` | A range with no matching keys returns an empty vector. |
 | `test_iter_sorted` | `iter()` always yields keys in strictly ascending order. |
-| `test_root_split` | Inserting a third key triggers the first root split, proving pre-emptive splitting works. |
+| `test_root_split` | Inserting a third key triggers the first root split. |
 | `test_negative_and_zero_keys` | Signed integers (including −1 and 0) are handled correctly. |
 | `test_large_tree` | 200 insertions and lookups exercise deep tree structures. |
-| `test_delete_and_reinsert` | Deleting a key and re-inserting it restores the exact same mapping. |
+| `test_delete_and_reinsert` | A deleted key can be inserted again with a new value. |
+| `test_invariants_and_height_bound` | Key counts, equal leaf depth and the height bound hold through 20,000 operations. |
 
 ---
 
@@ -167,7 +146,7 @@ Explore the broader ternary ecosystem on crates.io:
 
 - [`ternary-tree`](https://crates.io/crates/ternary-tree) — General-purpose ternary tree structures.
 - [`ternary-compression`](https://crates.io/crates/ternary-compression) — Data compression using ternary alphabets.
-- [`ternary-memory`](https://crates.io/crates/ternary-memory) — Ternary-addressable memory abstractions.
+- [`ternary-memory`](https://crates.io/crates/ternary-memory) — Short-term, long-term and episodic memory for agents.
 - [`ternary-tensor`](https://crates.io/crates/ternary-tensor) — Ternary-valued tensors for machine learning.
 
 ---
